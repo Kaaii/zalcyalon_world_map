@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zalcyalon 3D map</title>
+<meta name="claude:search" content="An interactive 3D relief map of Zalcyalon, a flat fantasy world for a tabletop adventure. Orbit, pan and zoom over mountains, deserts and animated seas, hover or click any of 35 kingdoms to see its crest, terrain mix and neighbours, and measure travel distances. Resembles a strategy-game world map or a 3D fantasy atlas.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Alegreya+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--glass:rgba(16,19,26,.86);--line:rgba(255,255,255,.12);--ink:#f3eee2;--mute:#b9b4a8;--acc:#d8443a;--gold:#e2c46a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#1a3c6e;color:var(--ink);font:16px/1.45 "Alegreya Sans",system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+.disp{font-family:Cinzel,Georgia,serif}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#stage{position:fixed;inset:0}
+#stage canvas{display:block;width:100%;height:100%;touch-action:none}
+#labels,#icons{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.ic{position:absolute;left:0;top:0;background-repeat:no-repeat;will-change:transform;opacity:0;transition:opacity .25s}
+.lbl,.pl{position:absolute;left:0;top:0;white-space:nowrap;line-height:1;opacity:0;will-change:transform;transition:opacity .25s;
+ -webkit-text-stroke:.22em rgba(14,12,10,.92);paint-order:stroke fill;text-shadow:0 1px 4px rgba(0,0,0,.45)}
+.lbl{font-family:Cinzel,Georgia,serif;font-weight:700;letter-spacing:.05em;color:#fff}
+.lbl.sel{color:var(--gold)}
+.pl{font-family:"Alegreya Sans",system-ui,sans-serif;font-weight:700;font-variant:small-caps;letter-spacing:.03em;color:#fff4d6;-webkit-text-stroke-width:.24em}
+.pl.area{font-style:italic;font-weight:500;color:#dfeaff;letter-spacing:.07em}
+</style>
+<div id="stage"></div>
+<div id="icons"></div>
+<div id="labels"></div>
+
+<style>
+.card{background:var(--glass);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:0 10px 30px rgba(0,0,0,.35)}
+#head{position:fixed;left:14px;top:14px;width:min(320px,calc(100vw - 28px));padding:14px 16px;z-index:5}
+#head h1{margin:0;font:700 32px/1.05 Cinzel,serif;letter-spacing:.03em}
+#head p{margin:4px 0 10px;color:var(--mute);font-size:15px}
+#find{position:relative}
+#q{width:100%;height:44px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.07);padding:0 12px;font-size:16px}
+#q:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+#hits{position:absolute;left:0;right:0;top:48px;max-height:50vh;overflow:auto;padding:4px;display:none}
+#hits.on{display:block}
+#hits button{display:flex;gap:10px;align-items:center;width:100%;min-height:40px;padding:4px 8px;border:0;background:none;border-radius:8px;text-align:left;cursor:pointer;font-family:Cinzel,serif;font-weight:600}
+#hits button:hover,#hits button.act{background:rgba(255,255,255,.09)}
+#hits small{margin-left:auto;font:13px 'Alegreya Sans',sans-serif;color:var(--mute)}
+.crest{flex:none;width:26px;height:32px;background-repeat:no-repeat}
+</style>
+<header id="head" class="card">
+ <h1>Zalcyalon</h1>
+ <p>Drag or WASD to pan, Q/E to turn, right-drag to tilt, scroll to zoom. Click a kingdom.</p>
+ <div id="find"><input id="q" type="search" placeholder="Find a kingdom or place" autocomplete="off" aria-label="Find a kingdom or place"><div id="hits" class="card" role="listbox"></div></div>
+</header>
+
+<style>
+#info{position:fixed;right:14px;top:14px;width:340px;max-height:calc(100vh - 28px);overflow:auto;padding:16px 18px 18px;z-index:6;transform:translateX(calc(100% + 30px));transition:transform .35s ease}
+#info.on{transform:none}
+#info .top{display:flex;gap:14px;align-items:center}
+#info .big{flex:none;width:72px;height:90px;background-repeat:no-repeat}
+#info h2{margin:0;font:700 28px/1.05 Cinzel,serif}
+#info .sub{color:var(--mute);font-size:15px;margin-top:4px}
+#x{position:absolute;right:8px;top:8px;width:40px;height:40px;border-radius:50%;border:0;background:rgba(255,255,255,.08);cursor:pointer;font-size:20px;line-height:1}
+.figs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0 6px}
+.fig b{display:block;font:700 24px/1.1 Cinzel,serif}
+.fig span{color:var(--mute);font-size:14px}
+#info h3{margin:16px 0 8px;font:600 15px/1.2 Cinzel,serif;color:var(--gold);letter-spacing:.04em}
+.mix div{display:grid;grid-template-columns:8.5em minmax(0,1fr) 3em;gap:8px;align-items:center;font-size:15px;margin:4px 0}
+.mix i{display:block;height:10px;border-radius:5px;background:rgba(255,255,255,.08);overflow:hidden}
+.mix i s{display:block;height:100%;border-radius:5px}
+.mix em{font-style:normal;text-align:right;color:var(--mute)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{display:flex;align-items:center;gap:6px;min-height:40px;padding:3px 10px 3px 5px;border-radius:20px;border:1px solid var(--line);background:rgba(255,255,255,.05);cursor:pointer;font:600 14px Cinzel,serif}
+.chips button:hover{background:rgba(255,255,255,.12)}
+.chips .crest{width:22px;height:27px}
+#notes{width:100%;min-height:90px;resize:vertical;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.06);padding:8px 10px;font-size:16px}
+.tiny{color:var(--mute);font-size:13px;margin-top:6px}
+@media (max-width:700px){
+ #head{padding:10px 12px}#head h1{font-size:26px}#head p{display:none}
+ #info{left:8px;right:8px;top:auto;bottom:8px;width:auto;max-height:52vh;transform:translateY(calc(100% + 30px))}
+}
+</style>
+<aside id="info" class="card" aria-live="polite">
+ <button id="x" aria-label="Close">×</button>
+ <div class="top"><div class="big" id="ibig"></div><div><h2 id="iname"></h2><div class="sub" id="isub"></div></div></div>
+ <div class="figs"><div class="fig"><b id="iland"></b><span>sq mi of land</span></div><div class="fig"><b id="isea"></b><span>sq mi of claimed sea</span></div></div>
+ <h3>Terrain</h3><div class="mix" id="imix"></div>
+ <h3>Borders (land or sea)</h3><div class="chips" id="inb"></div>
+ <h3>Your notes</h3><textarea id="notes" placeholder="Rulers, factions, plot hooks…"></textarea>
+ <div class="tiny">Notes stay in this browser only. Areas assume the scale bar is in miles.</div>
+</aside>
+
+<style>
+#ctl{position:fixed;left:14px;bottom:14px;width:300px;padding:6px 14px 12px;z-index:5}
+#ctl summary{cursor:pointer;list-style:none;font:600 15px/44px Cinzel,serif;color:var(--gold)}
+#ctl summary::-webkit-details-marker{display:none}
+#ctl summary::after{content:"▾";float:right}
+#ctl:not([open]) summary::after{content:"▸"}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:40px}
+.row label{flex:1}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin:6px 0 8px}
+.seg button{min-height:40px;border-radius:8px;border:1px solid var(--line);background:rgba(255,255,255,.05);cursor:pointer;font-size:14px}
+.seg button[aria-pressed=true]{background:var(--acc);border-color:var(--acc)}
+.sw{appearance:none;width:44px;height:26px;border-radius:13px;background:rgba(255,255,255,.18);position:relative;cursor:pointer;margin:0;flex:none}
+.sw::after{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:left .2s}
+.sw:checked{background:var(--acc)}.sw:checked::after{left:21px}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px}
+.sl span{font-size:14px;color:var(--mute)}
+@media (max-width:700px){#ctl{left:8px;bottom:8px;width:min(280px,calc(100vw - 90px))}}
+</style>
+<details id="ctl" class="card" open>
+ <summary>Map layers</summary>
+ <div class="tiny" style="margin:0">Names and crests</div>
+ <div class="seg" role="group" aria-label="Names and crests">
+  <button id="mFloat" aria-pressed="true">Floating</button><button id="mOrig" aria-pressed="false">Original</button><button id="mNone" aria-pressed="false">Hidden</button>
+ </div>
+ <div class="row"><label for="tBorders">Borders</label><input id="tBorders" class="sw" type="checkbox" checked></div>
+ <div class="row"><label for="tBuild">Buildings</label><input id="tBuild" class="sw" type="checkbox" checked></div>
+ <div class="row"><label for="tTrees">Forests</label><input id="tTrees" class="sw" type="checkbox" checked></div>
+ <div class="row"><label for="tClouds">Clouds</label><input id="tClouds" class="sw" type="checkbox" checked></div>
+ <div class="row"><label for="tMotion">Moving water</label><input id="tMotion" class="sw" type="checkbox" checked></div>
+ <div class="sl"><span>Relief height</span><input id="rRelief" type="range" min="0.3" max="2.5" step="0.05" value="1" aria-label="Relief height"></div>
+ <div class="sl"><span>Time of day</span><input id="rSun" type="range" min="0" max="1" step="0.01" value="0.38" aria-label="Time of day"></div>
+</details>
+
+<style>
+#tools{position:fixed;right:14px;bottom:14px;display:flex;flex-direction:column;gap:8px;z-index:5}
+#tools button{width:48px;height:48px;border-radius:12px;cursor:pointer;display:grid;place-items:center;padding:0}
+#tools button[aria-pressed=true]{background:var(--acc);border-color:var(--acc)}
+#tools svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#meas{position:fixed;left:50%;top:14px;transform:translateX(-50%);padding:10px 14px;display:none;z-index:7;text-align:center;max-width:calc(100vw - 28px)}
+#meas.on{display:block}
+#meas b{font:700 26px/1.1 Cinzel,serif}
+#meas .acts{display:flex;gap:6px;justify-content:center;margin-top:8px}
+#meas .acts button{min-height:40px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:rgba(255,255,255,.06);cursor:pointer}
+#tip{position:fixed;left:0;top:0;padding:6px 10px;border-radius:8px;pointer-events:none;font:600 15px Cinzel,serif;display:none;z-index:8;white-space:nowrap}
+@media (max-width:700px){#meas{top:auto;bottom:70px}}
+</style>
+<nav id="tools">
+ <button class="card" id="bMeasure" aria-pressed="false" title="Measure distance" aria-label="Measure distance"><svg viewBox="0 0 24 24"><path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2m1-5 2 2m1-5 2 2"/></svg></button>
+ <button class="card" id="bTop" title="Top-down view" aria-label="Top-down view"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12h16M12 4v16"/></svg></button>
+ <button class="card" id="bReset" title="Reset view" aria-label="Reset view"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v4h4"/></svg></button>
+</nav>
+<div id="meas" class="card" role="status"><div id="mtext">Click the map to drop points</div><div class="acts"><button id="mUndo">Undo point</button><button id="mClear">Clear</button><button id="mDone">Done</button></div></div>
+<div id="tip" class="card"></div>
+
+<style>
+#load{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(circle at 50% 40%,#244f8c,#0f2547);z-index:20;transition:opacity .6s}
+#load.gone{opacity:0;pointer-events:none}
+#load div{text-align:center}
+#load h2{font:700 44px/1.05 Cinzel,serif;margin:0 0 14px}
+#bar{width:min(320px,70vw);height:6px;border-radius:3px;background:rgba(255,255,255,.15);overflow:hidden;margin:0 auto}
+#bar i{display:block;height:100%;width:0;background:var(--gold);transition:width .2s}
+#lt{color:var(--mute);margin-top:10px;font-size:15px}
+</style>
+<div id="load"><div><h2>Zalcyalon</h2><div id="bar"><i></i></div><div id="lt">Unrolling the map…</div></div></div>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
