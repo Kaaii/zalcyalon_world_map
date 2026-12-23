@@ -40,7 +40,7 @@ function texFrom(bm, srgb = true) {
 }
 
 // ---------- state ----------
-const S = { sel: 0, mode: 'float', borders: true, trees: true, builds: true, clouds: true, motion: !reduce, relief: 1, tod: 0.38 };
+const S = { sel: 0, mode: 'float', borders: true, trees: true, builds: true, clouds: true, motion: !reduce, relief: 1, tod: 0.42 };
 let PLACES = [], H, HN = 1024, REG, K, atlasURL, ATL, UPW;   // heights, region ids, kingdoms
 const hs = () => HB * S.relief;
 function hRaw(u, v) {  // u,v in 0..1, v from north(top)
@@ -93,10 +93,10 @@ const U = {
   uHover: { value: 0 }, uSel: { value: 0 }, uTime: { value: 0 }, uMotion: { value: S.motion ? 1 : 0 },
   uClouds: { value: 1 }, uCloudFade: { value: 1 }, uHS: { value: hs() },
   uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.4) }, uSunCol: { value: new THREE.Color(1, 1, 1) },
-  uSky: { value: new THREE.Color() }, uLight: { value: 1 }
+  uSky: { value: new THREE.Color() }, uLight: { value: 1 }, uBed: { value: null }
 };
 const GL_COMMON = /* glsl */`
-uniform sampler2D uOv, uReg, uDep; uniform float uOvOn, uHover, uSel, uTime, uMotion, uClouds, uCloudFade, uHS, uLight;
+uniform sampler2D uOv, uReg, uDep, uBed; uniform float uOvOn, uHover, uSel, uTime, uMotion, uClouds, uCloudFade, uHS, uLight;
 uniform vec3 uSunDir, uSunCol, uSky;
 float hsh(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 float vn(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
@@ -296,8 +296,10 @@ const iconBox = $('icons'); const icons = [];
 function buildBuildings(data, url) {
   for (const it of data.items) {
     const [ax, ay, aw, ah] = it.ax, el = document.createElement('div');
-    el.className = 'ic';
-    el.style.cssText = `width:${aw}px;height:${ah}px;background-image:url(${url});background-size:${data.aw}px ${data.ah}px;background-position:${-ax}px ${-ay}px`;
+    el.className = 'ic'; el.style.cssText = `width:${aw}px;height:${ah}px`;
+    const im = document.createElement('i');
+    im.style.cssText = `background-image:url(${url});background-size:${data.aw}px ${data.ah}px;background-position:${-ax}px ${-ay}px`;
+    el.appendChild(im);
     iconBox.appendChild(el);
     icons.push({ el, x: (it.u - .5) * W, z: (it.v - .5) * W, ww: it.w * W, aw, occl: false, shown: false });
   }
@@ -387,13 +389,17 @@ function placeTrees() {
 function buildSkyDome() {
   const m = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { uTop: { value: new THREE.Color() }, uHor: { value: new THREE.Color() } },
+    uniforms: { uTop: { value: new THREE.Color() }, uHor: { value: new THREE.Color() }, uNight: { value: 0 } },
     vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-    fragmentShader: `varying vec3 vD; uniform vec3 uTop, uHor;
+    fragmentShader: `varying vec3 vD; uniform vec3 uTop, uHor; uniform float uNight;
       float h1(vec3 p){ p = fract(p*.3183099+.1); p *= 17.; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
       void main(){
         float y = vD.y; vec3 col;
-        if (y >= 0.) col = mix(uHor, uTop, pow(y, .55));
+        if (y >= 0.) {
+          col = mix(uHor, uTop, pow(y, .55));
+          vec3 g = floor(vD*380.); float st = step(.9982, h1(g + 7.));
+          col += st*vec3(.75,.82,1.)*uNight*smoothstep(.02,.3,y)*.8;
+        }
         else {
           vec3 abyss = vec3(.006,.008,.018);
           col = mix(uHor*.55, abyss, smoothstep(0., .35, -y));
@@ -458,7 +464,7 @@ function waterMaterial() {
         vec3 col = mix(vec3(.04,.25,.33), vec3(.012,.05,.15), dk);
         col = mix(col, uSky, fres*.6);
         vec3 R = reflect(-V,n);
-        col += uSunCol*pow(max(dot(R,uSunDir),0.),90.)*.9;
+        col += uSunCol*pow(max(dot(R,uSunDir),0.),90.)*.9*clamp((uLight-.3)*1.43, .25, 1.);
         col *= uLight;
         float a = mix(.28,.82,dk) + fres*.15;
         float shore = 1.-smoothstep(0.,.45,depth);
@@ -468,8 +474,17 @@ function waterMaterial() {
         col = mix(col, vec3(.92,.96,1.)*uLight, clamp(foam,0.,1.)*.7);
         a = max(a, foam*.8);
         if(inside){
+          // seabed seen through moving water: sample the painted seabed at a ripple-bent position
+          float bendAmt = .0045*smoothstep(0.,.5,depth);
+          vec3 bed = texture2D(uBed, uv + n.xz*bendAmt).rgb;
+          bed *= (.42 + .62*uLight) * exp(-depth*.32);
+          // caustics: light patterns rippling across the shallows
+          vec2 cp = p*2.6;
+          float cz = pow(1.-abs(vn(cp + vec2(t*.45, t*.25)) - vn(cp*1.3 - vec2(t*.3, -t*.4))), 9.);
+          bed += uSunCol*cz*.2*uLight*uLight*(1.-smoothstep(.02,.28,depth))*clamp(26./length(cameraPosition - vW) - .35, 0., 1.);
+          col = mix(bed, col, clamp(a,0.,1.)); a = 1.;
           float rid = floor(texture2D(uReg,uv).r*255.+.5); col = regionTint(col, rid);
-          vec4 ov = texture2D(uOv, uv); col = mix(col, ov.rgb*uLight, ov.a*uOvOn); a = max(a, ov.a*uOvOn);
+          vec4 ov = texture2D(uOv, uv); col = mix(col, ov.rgb*uLight, ov.a*uOvOn);
         }
         if(!inside){ vec3 bed = vec3(.017,.063,.275)*uLight*1.25; col = mix(bed, col, a); a = 1.; }
         col *= 1. - .3*cloudAt(p + uSunDir.xz/max(uSunDir.y,.15)*16.)*uClouds;
@@ -831,24 +846,36 @@ $('rRelief').oninput = e => { S.relief = +e.target.value; if (!reliefPending) { 
 $('rSun').oninput = e => { S.tod = +e.target.value; setSun(); snap(); };
 if (coarse) $('ctl').open = false;
 
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const C = h => new THREE.Color(h);
+function clockText(t) { const m = Math.round(t * 1440) % 1440, h = Math.floor(m / 60), mm = String(m % 60).padStart(2, '0'); return `${(h % 12) || 12}:${mm} ${h < 12 ? 'AM' : 'PM'}`; }
 function setSun() {
-  const a = .12 + S.tod * (Math.PI - .24);            // sunrise (east) → sunset (west)
-  const el = Math.sin(a);                            // 0..1
-  const dir = new THREE.Vector3(Math.cos(a), .12 + el * 1.25, .55).normalize();
-  U.uSunDir.value.copy(dir);
-  sun.position.copy(dir).multiplyScalar(140); sun.target.position.set(0, 0, 0);
-  const warm = new THREE.Color('#ffb46b'), white = new THREE.Color('#fff6e8');
-  const c = warm.clone().lerp(white, Math.min(1, el * 1.6));
-  sun.color.copy(c); U.uSunCol.value.copy(c);
-  sun.intensity = 1.1 + 1.9 * Math.min(1, el * 1.4);
-  hemi.intensity = .55 + .7 * el;
-  const skyC = new THREE.Color('#e9a77a').lerp(new THREE.Color('#8fb6dc'), Math.min(1, el * 1.5));
-  scene.fog.color.copy(skyC);
-  dome.material.uniforms.uHor.value.copy(skyC).convertSRGBToLinear();
-  dome.material.uniforms.uTop.value.copy(new THREE.Color('#2e5f9e').lerp(new THREE.Color('#3a3f6e'), 1 - Math.min(1, el * 1.4))).convertSRGBToLinear();
-  U.uSky.value.copy(skyC).convertSRGBToLinear();
-  U.uLight.value = .55 + .45 * Math.min(1, el * 1.5);
-  iconBox.style.filter = `brightness(${(.7 + .3 * Math.min(1, el * 1.5)).toFixed(3)}) sepia(${(.25 * (1 - Math.min(1, el * 1.6))).toFixed(3)})`;
+  // tod: 0 = midnight, .25 = 6 AM sunrise, .5 = noon, .75 = 6 PM sunset
+  const ang = (S.tod - .25) * Math.PI * 2, el = Math.sin(ang);
+  const day = smooth(-.1, .22, el);                    // 0 at night, 1 in full day, blends through twilight
+  const dusk = Math.max(0, 1 - Math.abs(el) / .28);    // warm glow around sunrise and sunset
+  const sunDir = new THREE.Vector3(Math.cos(ang), Math.max(el, -1) * 1.25 + .12, .55).normalize();
+  const moonDir = new THREE.Vector3(-Math.cos(ang) * .7, .55 + .45 * Math.max(0, -el), -.45).normalize();
+  const key = day > .5 ? sunDir : moonDir;
+  const kc = day > .5 ? C('#ffb46b').lerp(C('#fff6e8'), Math.min(1, el * 1.6)) : C('#9db3ff');
+  U.uSunDir.value.copy(key); U.uSunCol.value.copy(kc);
+  sun.position.copy(key).multiplyScalar(140); sun.target.position.set(0, 0, 0);
+  sun.color.copy(kc);
+  sun.intensity = day > .5 ? 1.1 + 1.9 * Math.min(1, el * 1.4) : .8 * (1 - day * 2) + .15;
+  hemi.color.copy(C('#cfe3ff').lerp(C('#3b4f8a'), 1 - day)); hemi.groundColor.copy(C('#3a3020').lerp(C('#0b0d18'), 1 - day));
+  hemi.intensity = .5 + .7 * day;
+  const hor = C('#16244a').lerp(C('#8fb6dc'), day).lerp(C('#e9a77a'), dusk * .85);
+  const top = C('#0a1230').lerp(C('#2e5f9e'), day).lerp(C('#3a3f6e'), dusk * .5);
+  scene.fog.color.copy(hor);
+  dome.material.uniforms.uHor.value.copy(hor).convertSRGBToLinear();
+  dome.material.uniforms.uTop.value.copy(top).convertSRGBToLinear();
+  dome.material.uniforms.uNight.value = 1 - day;
+  U.uSky.value.copy(hor).convertSRGBToLinear();
+  U.uLight.value = .3 + .7 * day;
+  renderer.toneMappingExposure = 1.05 + .25 * (1 - day);
+  iconBox.style.filter = `brightness(${(.66 + .34 * day).toFixed(3)}) sepia(${(.3 * Math.min(1, dusk + (1 - day) * .4)).toFixed(3)})`;
+  iconBox.style.setProperty('--glow', (1 - day).toFixed(3));
+  const ck = $('clock'); if (ck) ck.textContent = clockText(S.tod);
 }
 
 // ---------- keep state across reloads ----------
@@ -883,7 +910,8 @@ async function start(saved = {}) {
     bordersTex = texFrom(bBm);
     U.uDep.value = depTex; U.uReg.value = regTex; U.uOv.value = bordersTex;
 
-    terrain = new THREE.Mesh(buildTerrainGeo(), terrainMaterial(texFrom(tBm)));
+    const terrTex = texFrom(tBm); U.uBed.value = terrTex;
+    terrain = new THREE.Mesh(buildTerrainGeo(), terrainMaterial(terrTex));
     terrain.castShadow = terrain.receiveShadow = true; scene.add(terrain);
     skirts = buildSkirts(); scene.add(skirts);
     scene.add(buildUnderside());
