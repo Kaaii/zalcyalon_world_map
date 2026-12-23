@@ -302,7 +302,7 @@ function buildBuildings(data, url) {
     icons.push({ el, x: (it.u - .5) * W, z: (it.v - .5) * W, ww: it.w * W, aw, occl: false, shown: false });
   }
 }
-const ivec = new THREE.Vector3(), nvec = new THREE.Vector3();
+const ivec = new THREE.Vector3();
 function updateIcons() {
   if (!icons.length) return;
   if (!S.builds) { iconBox.style.display = 'none'; return; }
@@ -313,13 +313,11 @@ function updateIcons() {
     ivec.set(I.x, gy, I.z);
     const dist = camera.position.distanceTo(ivec);
     if ((frame + n) % 10 === 0) I.occl = occluded(camera.position, ivec);
-    nvec.set(I.x, gy, I.z - .5).project(camera);   // a point due north, to keep the icon facing the map's north
     ivec.project(camera);
-    const ang = Math.atan2((nvec.x - ivec.x) * w, (nvec.y - ivec.y) * h);
     const px = I.ww * f / dist;                       // on-screen width the icon covers on the map
     if (ivec.z > 1 || Math.abs(ivec.x) > 1.1 || Math.abs(ivec.y) > 1.1 || px < 3) { if (I.shown) { I.el.style.opacity = 0; I.shown = false; } return; }
     const sc = Math.min(px / I.aw, 1.8);
-    I.el.style.transform = `translate3d(${Math.round((ivec.x * .5 + .5) * w)}px,${Math.round((-ivec.y * .5 + .5) * h)}px,0) translate(-50%,-50%) rotate(${ang.toFixed(3)}rad) scale(${sc.toFixed(3)})`;
+    I.el.style.transform = `translate3d(${Math.round((ivec.x * .5 + .5) * w)}px,${Math.round((-ivec.y * .5 + .5) * h)}px,0) translate(-50%,-50%) scale(${sc.toFixed(3)})`;   // always upright on screen, never rotated
     I.el.style.opacity = I.occl ? .15 : 1; I.shown = true;
   });
 }
