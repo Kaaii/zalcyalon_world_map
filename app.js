@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { initSeaLife } from './sealife.js';
 
 {
 const $ = id => document.getElementById(id);
@@ -13,7 +14,7 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---------- loading with real progress ----------
 const FILES = { terrain: ['terrain.jpg', 1912206], borders: ['borders.webp', 1659780], height: ['height.png', 1681401],
-  regions: ['regions.png', 17991], shields: ['shields.webp', 438876], data: ['kingdoms.json', 13355], places: ['places.json', 2745], trees: ['trees.png', 277974], bjson: ['buildings.json', 9595], batlas: ['buildings.webp', 375696] };
+  regions: ['regions.png', 17991], shields: ['shields.webp', 438876], data: ['kingdoms.json', 13355], places: ['places.json', 2745], trees: ['trees.png', 277974], bjson: ['buildings.json', 9595], batlas: ['buildings.webp', 375696], sea: ['sea.json', 164926] };
 const TOTAL = Object.values(FILES).reduce((a, f) => a + f[1], 0);
 let got = 0;
 const bar = document.querySelector('#bar i'), lt = $('lt');
@@ -40,7 +41,7 @@ function texFrom(bm, srgb = true) {
 }
 
 // ---------- state ----------
-const S = { sel: 0, mode: 'float', borders: true, trees: true, builds: true, clouds: true, motion: !reduce, relief: 1, tod: 0.42 };
+const S = { sel: 0, mode: 'float', borders: true, trees: true, builds: true, clouds: true, motion: !reduce, relief: 1, tod: 0.42, sea: true };
 let PLACES = [], H, HN = 1024, REG, K, atlasURL, ATL, UPW;   // heights, region ids, kingdoms
 const hs = () => HB * S.relief;
 function hRaw(u, v) {  // u,v in 0..1, v from north(top)
@@ -93,10 +94,10 @@ const U = {
   uHover: { value: 0 }, uSel: { value: 0 }, uTime: { value: 0 }, uMotion: { value: S.motion ? 1 : 0 },
   uClouds: { value: 1 }, uCloudFade: { value: 1 }, uHS: { value: hs() },
   uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.4) }, uSunCol: { value: new THREE.Color(1, 1, 1) },
-  uSky: { value: new THREE.Color() }, uLight: { value: 1 }, uBed: { value: null }
+  uSky: { value: new THREE.Color() }, uLight: { value: 1 }, uBed: { value: null }, uReef: { value: 1 }
 };
 const GL_COMMON = /* glsl */`
-uniform sampler2D uOv, uReg, uDep, uBed; uniform float uOvOn, uHover, uSel, uTime, uMotion, uClouds, uCloudFade, uHS, uLight;
+uniform sampler2D uOv, uReg, uDep, uBed; uniform float uReef, uOvOn, uHover, uSel, uTime, uMotion, uClouds, uCloudFade, uHS, uLight;
 uniform vec3 uSunDir, uSunCol, uSky;
 float hsh(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 float vn(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
@@ -324,7 +325,7 @@ function updateIcons() {
   });
 }
 // ---------- forests: instanced trees ----------
-const forest = []; let TREES = null;
+const forest = []; let TREES = null, SEA = null;
 function treeGeos() {
   const col = (g, c) => { g = g.index ? g.toNonIndexed() : g; const n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) a.set(c, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g.deleteAttribute('uv'); return g; };
   const trunk = () => col(new THREE.CylinderGeometry(.018, .026, .12, 5).translate(0, .06, 0), [.42, .3, .2]);
@@ -478,6 +479,16 @@ function waterMaterial() {
           float bendAmt = .0045*smoothstep(0.,.5,depth);
           vec3 bed = texture2D(uBed, uv + n.xz*bendAmt).rgb;
           bed *= (.42 + .62*uLight) * exp(-depth*.32);
+          // coral reefs in warm southern shallows
+          if (uReef > .5) {
+            float shal = smoothstep(.012,.04,depth)*(1.-smoothstep(.12,.26,depth));
+            float warm = smoothstep(.42,.58,1.-uv.y);
+            float reef = smoothstep(.52,.66,fbm(p*1.7+3.1))*shal*warm;
+            float cell = hsh(floor(p*4.));
+            vec3 coral = cell<.3 ? vec3(.85,.28,.38) : cell<.55 ? vec3(.95,.52,.18) : cell<.8 ? vec3(.22,.72,.66) : vec3(.75,.45,.85);
+            float speck = .55+.45*smoothstep(.35,.85,vn(p*16.));
+            bed = mix(bed, coral*speck*(.42+.62*uLight)*.8, reef*.8);
+          }
           // caustics: light patterns rippling across the shallows
           vec2 cp = p*2.6;
           float cz = pow(1.-abs(vn(cp + vec2(t*.45, t*.25)) - vn(cp*1.3 - vec2(t*.3, -t*.4))), 9.);
@@ -838,6 +849,7 @@ function applyOverlay() {
 $('mFloat').onclick = () => setMode('float'); $('mOrig').onclick = () => setMode('orig'); $('mNone').onclick = () => setMode('none');
 $('tBorders').onchange = e => { S.borders = e.target.checked; applyOverlay(); snap(); };
 $('tBuild').onchange = e => { S.builds = e.target.checked; snap(); };
+$('tSea').onchange = e => { S.sea = e.target.checked; SEA?.setVisible(S.sea); U.uReef.value = S.sea ? 1 : 0; snap(); };
 $('tTrees').onchange = e => { S.trees = e.target.checked; forest.forEach(m => m.visible = S.trees); snap(); };
 $('tClouds').onchange = e => { S.clouds = e.target.checked; U.uClouds.value = S.clouds ? 1 : 0; snap(); };
 $('tMotion').onchange = e => { S.motion = e.target.checked; U.uMotion.value = S.motion ? 1 : 0; snap(); };
@@ -872,6 +884,7 @@ function setSun() {
   dome.material.uniforms.uNight.value = 1 - day;
   U.uSky.value.copy(hor).convertSRGBToLinear();
   U.uLight.value = .3 + .7 * day;
+  SEA?.setNight(1 - day);
   renderer.toneMappingExposure = 1.05 + .25 * (1 - day);
   iconBox.style.filter = `brightness(${(.66 + .34 * day).toFixed(3)}) sepia(${(.3 * Math.min(1, dusk + (1 - day) * .4)).toFixed(3)})`;
   iconBox.style.setProperty('--glow', (1 - day).toFixed(3));
@@ -886,7 +899,7 @@ function snap() {
 // ---------- main ----------
 async function start(saved = {}) {
   try {
-    const [tB, bB, hB, rB, sB, dB, pB, trB, bjB, baB] = await Promise.all(Object.values(FILES).map(f => fetchBlob(f[0])));
+    const [tB, bB, hB, rB, sB, dB, pB, trB, bjB, baB, seaB] = await Promise.all(Object.values(FILES).map(f => fetchBlob(f[0])));
     const data = JSON.parse(await dB.text());
     K = data.kingdoms; ATL = data.atlas; UPW = data.units_per_map / W;
     K.forEach(k => byName[k.name] = k);
@@ -925,6 +938,7 @@ async function start(saved = {}) {
       for (let i = 0, j = 0; i < n; j++) { raw[i++] = px[j * 4]; if (i < n) raw[i++] = px[j * 4 + 1]; if (i < n) raw[i++] = px[j * 4 + 2]; }
       buildTrees(raw);
     } catch (e) { console.warn('trees skipped', e); }
+    try { SEA = initSeaLife({ scene, U, W, data: JSON.parse(await seaB.text()), coarse }); } catch (e) { console.warn('sea life skipped', e); }
     try { buildBuildings(JSON.parse(await bjB.text()), URL.createObjectURL(baB)); } catch (e) { console.warn('buildings skipped', e); }
     const at = texFrom(sBm); at.generateMipmaps = true;
     buildMarkers(at);
@@ -933,7 +947,7 @@ async function start(saved = {}) {
 
     // restore
     Object.assign(S, Object.fromEntries(Object.entries(saved).filter(([k]) => k in S)));
-    $('tBorders').checked = S.borders; $('tTrees').checked = S.trees; $('tBuild').checked = S.builds; $('tClouds').checked = S.clouds; $('tMotion').checked = S.motion;
+    $('tBorders').checked = S.borders; $('tTrees').checked = S.trees; $('tSea').checked = S.sea; SEA?.setVisible(S.sea); U.uReef.value = S.sea ? 1 : 0; $('tBuild').checked = S.builds; $('tClouds').checked = S.clouds; $('tMotion').checked = S.motion;
     $('rRelief').value = S.relief; $('rSun').value = S.tod;
     U.uClouds.value = S.clouds ? 1 : 0; U.uMotion.value = S.motion ? 1 : 0;
     if (saved.cam) { camera.position.fromArray(saved.cam); controls.target.fromArray(saved.tgt); }
@@ -959,6 +973,7 @@ function loop(now) {
   controls.target.x = Math.max(-W / 2, Math.min(W / 2, controls.target.x)); controls.target.z = Math.max(-W / 2, Math.min(W / 2, controls.target.z));
   U.uCloudFade.value = Math.min(1, Math.max(0, (camera.position.y - 20) / 25));
   if (S.motion) sprites.forEach((sp, i) => { if (sp.userData.base) sp.position.y = sp.userData.base.y + Math.sin(simT * 1.3 + i) * .07 * (sp.userData.k.id === S.sel ? 3 : 1); });
+  SEA?.update(S.motion ? dt : 0, simT);
   updateHover();
   renderer.render(scene, camera);
   updateIcons();
