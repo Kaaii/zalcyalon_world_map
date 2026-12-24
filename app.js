@@ -861,13 +861,18 @@ if (coarse) $('ctl').open = false;
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const C = h => new THREE.Color(h);
 function clockText(t) { const m = Math.round(t * 1440) % 1440, h = Math.floor(m / 60), mm = String(m % 60).padStart(2, '0'); return `${(h % 12) || 12}:${mm} ${h < 12 ? 'AM' : 'PM'}`; }
+const RISE = new THREE.Vector3(1, 0, -1).normalize(), MIDDAY = new THREE.Vector3(1, 0, 1).normalize();
 function setSun() {
   // tod: 0 = midnight, .25 = 6 AM sunrise, .5 = noon, .75 = 6 PM sunset
   const ang = (S.tod - .25) * Math.PI * 2, el = Math.sin(ang);
   const day = smooth(-.1, .22, el);                    // 0 at night, 1 in full day, blends through twilight
   const dusk = Math.max(0, 1 - Math.abs(el) / .28);    // warm glow around sunrise and sunset
-  const sunDir = new THREE.Vector3(Math.cos(ang), Math.max(el, -1) * 1.25 + .12, .55).normalize();
-  const moonDir = new THREE.Vector3(-Math.cos(ang) * .7, .55 + .45 * Math.max(0, -el), -.45).normalize();
+  // the sun rises in the northeast and sets in the southwest (north is -z, east is +x),
+  // arcing through the southeastern sky at midday; the moon takes the opposite path
+  const sunDir = new THREE.Vector3().addScaledVector(RISE, Math.cos(ang)).addScaledVector(MIDDAY, .55 * Math.max(el, 0))
+    .add(new THREE.Vector3(0, Math.max(el, -1) * 1.25 + .12, 0)).normalize();
+  const moonDir = new THREE.Vector3().addScaledVector(RISE, -Math.cos(ang) * .7).addScaledVector(MIDDAY, -.45)
+    .add(new THREE.Vector3(0, .55 + .45 * Math.max(0, -el), 0)).normalize();
   const key = day > .5 ? sunDir : moonDir;
   const kc = day > .5 ? C('#ffb46b').lerp(C('#fff6e8'), Math.min(1, el * 1.6)) : C('#9db3ff');
   U.uSunDir.value.copy(key); U.uSunCol.value.copy(kc);
